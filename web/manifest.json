@@ -1,6 +1,6 @@
 {
-    "name": "md_reader",
-    "short_name": "md_reader",
+    "name": "MDread",
+    "short_name": "MDread",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

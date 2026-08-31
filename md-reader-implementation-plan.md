@@ -1,4 +1,4 @@
-# Markdown Reader/Editor — Implementation Plan
+# MDread (Markdown Reader/Editor) — Implementation Plan
 
 A Flutter-based app: native macOS desktop app + companion web app, both offering GitHub-style edit/preview for `.md` files.
 
@@ -14,7 +14,7 @@ A Flutter-based app: native macOS desktop app + companion web app, both offering
 - [ ] Add core dependencies to `pubspec.yaml`: markdown renderer, code editor, syntax highlighter
 - [ ] Set up conditional imports pattern for platform-specific code (`dart:io` vs `dart:html` split)
 - [ ] Initialize git repo, add `.gitignore` for Flutter/Xcode build artifacts
-- [ ] Decide on app name, bundle identifier (e.g. `com.kamerade.mdreader`)
+- [ ] Decide on app name, bundle identifier (e.g. `com.kamerade.MDread`)
 - [ ] Set up basic CI (optional): GitHub Actions to run `flutter analyze` and `flutter test` on push
 
 ---

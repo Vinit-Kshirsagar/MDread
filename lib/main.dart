@@ -1,23 +1,23 @@
 import 'package:flutter/material.dart';
 
 void main() {
-  runApp(const MdReaderApp());
+  runApp(const MDreadApp());
 }
 
-class MdReaderApp extends StatelessWidget {
-  const MdReaderApp({super.key});
+class MDreadApp extends StatelessWidget {
+  const MDreadApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'MD Reader',
+      title: 'MDread',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.blueGrey),
         useMaterial3: true,
       ),
       home: const Scaffold(
         body: Center(
-          child: Text('MD Reader / Editor'),
+          child: Text('MDread'),
         ),
       ),
     );
