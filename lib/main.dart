@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mdread/preview/markdown_preview.dart';
 
 void main() {
   runApp(const MDreadApp());
@@ -16,10 +17,38 @@ class MDreadApp extends StatelessWidget {
         useMaterial3: true,
       ),
       home: const Scaffold(
-        body: Center(
-          child: Text('MDread'),
-        ),
+        body: MarkdownPreview(data: _sampleMarkdown),
       ),
     );
   }
 }
+
+const _sampleMarkdown = '''
+# MDread
+
+A Markdown Reader/Editor.
+
+## Features Supported
+- **Bold**, *Italic*, ~~Strikethrough~~
+- Ordered and unordered lists
+- [Links](https://flutter.dev) and Images
+- Blockquotes
+- Horizontal rules
+- Tables
+
+| Feature | Status |
+| --- | --- |
+| Parsing | Done |
+| Preview | WIP |
+
+### Task Lists
+- [x] Integrate markdown parser package
+- [ ] Build a light theme and a dark theme
+- [ ] Support fenced code blocks
+
+```dart
+void main() {
+  print("Hello MDread!");
+}
+```
+''';

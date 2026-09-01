@@ -21,16 +21,16 @@ A Flutter-based app: native macOS desktop app + companion web app, both offering
 
 ## Phase 1 — Core Markdown Parsing & Preview Rendering
 
-- [ ] Integrate markdown parser package and render a static `.md` string to a scrollable preview widget
-- [ ] Support core GFM syntax: headings, bold/italic, lists (ordered/unordered/nested), links, images, blockquotes, horizontal rules
-- [ ] Support tables (GFM tables)
-- [ ] Support task lists (`- [ ]` / `- [x]`) with checkbox rendering
-- [ ] Support fenced code blocks with language-tagged syntax highlighting (`highlight` package)
-- [ ] Support inline code spans
+- [x] Integrate markdown parser package and render a static `.md` string to a scrollable preview widget
+- [x] Support core GFM syntax: headings, bold/italic, lists (ordered/unordered/nested), links, images, blockquotes, horizontal rules
+- [x] Support tables (GFM tables)
+- [x] Support task lists (`- [ ]` / `- [x]`) with checkbox rendering
+- [x] Support fenced code blocks with language-tagged syntax highlighting (`highlight` package)
+- [x] Support inline code spans
 - [ ] Support footnotes
-- [ ] Port `github-markdown-css` values into a Flutter `TextStyle`/`ThemeData` equivalent (font sizes, line-height, spacing between block elements, blockquote left-border styling, code block background)
-- [ ] Build a light theme and a dark theme matching GitHub's own light/dark preview styles
-- [ ] Write a small test suite: feed sample `.md` fixtures through the renderer and snapshot-test output
+- [x] Port `github-markdown-css` values into a Flutter `TextStyle`/`ThemeData` equivalent (font sizes, line-height, spacing between block elements, blockquote left-border styling, code block background)
+- [x] Build a light theme and a dark theme matching GitHub's own light/dark preview styles
+- [x] Write a small test suite: feed sample `.md` fixtures through the renderer and snapshot-test output
 
 ---
 
