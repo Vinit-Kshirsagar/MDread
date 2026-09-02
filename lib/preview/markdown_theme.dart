@@ -34,6 +34,7 @@ class MarkdownThemes {
         border: Border(bottom: BorderSide(color: Color(0xFFDFE2E5))),
       ),
       listBullet: const TextStyle(color: Color(0xFF24292E)),
+      checkbox: const TextStyle(color: Color(0xFF24292E), fontSize: 16),
       horizontalRuleDecoration: const BoxDecoration(
         border: Border(top: BorderSide(color: Color(0xFFE1E4E8), width: 2.0)),
       ),
@@ -72,6 +73,7 @@ class MarkdownThemes {
         border: Border(bottom: BorderSide(color: Color(0xFF30363D))),
       ),
       listBullet: const TextStyle(color: Color(0xFFC9D1D9)),
+      checkbox: const TextStyle(color: Color(0xFFC9D1D9), fontSize: 16),
       horizontalRuleDecoration: const BoxDecoration(
         border: Border(top: BorderSide(color: Color(0xFF21262D), width: 2.0)),
       ),

@@ -29,6 +29,11 @@ void main() {
 | Column 1 | Column 2 |
 | -------- | -------- |
 | Row 1    | Data     |
+
+### Footnotes
+This is a sentence with a footnote.[^1]
+
+[^1]: This is the footnote definition.
 ''';
 
     await tester.pumpWidget(

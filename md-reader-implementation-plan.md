@@ -9,13 +9,13 @@ A Flutter-based app: native macOS desktop app + companion web app, both offering
 
 ## Phase 0 — Project Setup
 
-- [ ] Create Flutter project with macOS and Web platforms enabled (`flutter create --platforms=macos,web`)
-- [ ] Set up folder structure: `lib/core` (parsing/rendering shared logic), `lib/editor`, `lib/preview`, `lib/desktop` (macOS-only code), `lib/web` (web-only code)
-- [ ] Add core dependencies to `pubspec.yaml`: markdown renderer, code editor, syntax highlighter
-- [ ] Set up conditional imports pattern for platform-specific code (`dart:io` vs `dart:html` split)
-- [ ] Initialize git repo, add `.gitignore` for Flutter/Xcode build artifacts
-- [ ] Decide on app name, bundle identifier (e.g. `com.kamerade.MDread`)
-- [ ] Set up basic CI (optional): GitHub Actions to run `flutter analyze` and `flutter test` on push
+- [x] Create Flutter project with macOS and Web platforms enabled (`flutter create --platforms=macos,web`)
+- [x] Set up folder structure: `lib/core` (parsing/rendering shared logic), `lib/editor`, `lib/preview`, `lib/desktop` (macOS-only code), `lib/web` (web-only code)
+- [x] Add core dependencies to `pubspec.yaml`: markdown renderer, code editor, syntax highlighter
+- [x] Set up conditional imports pattern for platform-specific code (`dart:io` vs `dart:html` split)
+- [x] Initialize git repo, add `.gitignore` for Flutter/Xcode build artifacts
+- [x] Decide on app name, bundle identifier (e.g. `com.kamerade.MDread`)
+- [x] Set up basic CI (optional): GitHub Actions to run `flutter analyze` and `flutter test` on push
 
 ---
 
@@ -27,7 +27,7 @@ A Flutter-based app: native macOS desktop app + companion web app, both offering
 - [x] Support task lists (`- [ ]` / `- [x]`) with checkbox rendering
 - [x] Support fenced code blocks with language-tagged syntax highlighting (`highlight` package)
 - [x] Support inline code spans
-- [ ] Support footnotes
+- [x] Support footnotes
 - [x] Port `github-markdown-css` values into a Flutter `TextStyle`/`ThemeData` equivalent (font sizes, line-height, spacing between block elements, blockquote left-border styling, code block background)
 - [x] Build a light theme and a dark theme matching GitHub's own light/dark preview styles
 - [x] Write a small test suite: feed sample `.md` fixtures through the renderer and snapshot-test output
@@ -36,22 +36,24 @@ A Flutter-based app: native macOS desktop app + companion web app, both offering
 
 ## Phase 2 — Editor Pane + Split View
 
-- [ ] Integrate code editor widget (`flutter_code_editor` or `code_text_field`) as the raw markdown input pane
-- [ ] Add markdown-aware syntax highlighting in the editor (headers, emphasis markers, links, code fences colored distinctly)
-- [ ] Add line numbers in the gutter
-- [ ] Build the Edit/Preview mode switcher: tabs for narrow windows, side-by-side split for wide windows
-- [ ] Implement a draggable divider for the split view (resizable pane widths)
-- [ ] Wire editor content changes to live-update the preview pane (debounced, so it's not re-parsing on every keystroke)
-- [ ] Implement synchronized scrolling between editor and preview (optional for v1, nice-to-have)
-- [ ] Add basic editor conveniences: auto-indent on new list items, auto-close brackets/backticks (optional)
-- [ ] Add "Save" (write changes back to the original file) and "Save As"
+- [x] Integrate code editor widget (`flutter_code_editor` or `code_text_field`) as the raw markdown input pane
+- [x] Add markdown-aware syntax highlighting in the editor (headers, emphasis markers, links, code fences colored distinctly)
+- [x] Add line numbers in the gutter
+- [x] Build the Edit/Preview mode switcher: tabs for narrow windows, side-by-side split for wide windows
+- [x] Implement a draggable divider for the split view (resizable pane widths)
+- [x] Wire editor content changes to live-update the preview pane (debounced, so it's not re-parsing on every keystroke)
+- [x] Implement synchronized scrolling between editor and preview
+- [x] Add basic editor conveniences: auto-indent on new list items (Enter continues list prefix; empty item dedents)
+- [x] Add "Save" (write changes back to the original file) and "Save As"
+- [x] VS Code-style file tree sidebar (open folder, collapsible dirs, highlight active file)
+- [x] Dark/Light mode toggle button in AppBar
 
 ---
 
 ## Phase 3 — macOS Desktop Integration
 
-- [ ] Implement native file-open dialog (`file_selector`) for opening `.md` files
-- [ ] Implement drag-and-drop of a `.md` file onto the app window (`desktop_drop`)
+- [x] Implement native file-open dialog (`file_selector`) for opening `.md` files
+- [x] Implement drag-and-drop of a `.md` file onto the app window (`desktop_drop`)
 - [ ] Register `.md` as an openable file type in `Info.plist` (`CFBundleDocumentTypes`) so double-click and "Open With" work from Finder
 - [ ] Handle app launch with a file argument (when opened via Finder double-click, not just via in-app open dialog)
 - [ ] Build a proper native-feeling menu bar (File > Open, Save, Save As; Edit > standard shortcuts; View > toggle Edit/Preview) using `macos_ui` or native `PlatformMenuBar`
