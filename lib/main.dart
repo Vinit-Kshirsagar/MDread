@@ -1,34 +1,106 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:file_selector/file_selector.dart';
-import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:mdread/drop/drop_shell.dart';
 import 'package:mdread/editor/editor_split_view.dart';
+import 'package:mdread/mobile/home_screen.dart';
 import 'package:mdread/sidebar/file_sidebar.dart';
 
-void main() {
-  runApp(const MDreadApp());
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final prefs = await SharedPreferences.getInstance();
+  final isDark = prefs.getBool('darkMode') ?? false;
+  runApp(MDreadApp(initialDarkMode: isDark));
 }
+
+// ── Platform helpers ───────────────────────────────────────────────────────
+
+/// True when the app is running on a mobile platform (Android or iOS).
+bool get _isMobile =>
+    !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
+/// True when the app is running on a desktop platform (macOS/Windows/Linux).
+bool get _isDesktop =>
+    !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
 
 // ── Root app – holds ThemeMode state ──────────────────────────────────────
 
 class MDreadApp extends StatefulWidget {
-  const MDreadApp({super.key});
+  final bool initialDarkMode;
+  const MDreadApp({super.key, required this.initialDarkMode});
 
   @override
   State<MDreadApp> createState() => _MDreadAppState();
 }
 
 class _MDreadAppState extends State<MDreadApp> {
-  ThemeMode _themeMode = ThemeMode.light;
+  late ThemeMode _themeMode;
 
-  void _toggleTheme() {
-    setState(() {
-      _themeMode =
-          _themeMode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
+  // Intent channel for Android — receives files opened from other apps
+  static const _intentChannel = MethodChannel('com.example.mdread/intent');
+
+  /// Content pushed in from an external intent (Android VIEW action).
+  String? _sharedContent;
+  String? _sharedName;
+
+  /// Key used to reach MobileHomeScreen's state for late intent deliveries.
+  final GlobalKey<MobileHomeScreenState> _homeScreenKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    _themeMode = widget.initialDarkMode ? ThemeMode.dark : ThemeMode.light;
+    if (_isMobile) {
+      _setupIntentChannel();
+    }
+  }
+
+  void _setupIntentChannel() {
+    _intentChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onNewFile') {
+        final content = call.arguments as String?;
+        if (content != null) _onSharedFile(content, 'shared_file.md');
+      }
     });
+    _intentChannel.invokeMethod<String>('getInitialFile').then((content) {
+      if (content != null) {
+        if (mounted) {
+          setState(() {
+            _sharedContent = content;
+            _sharedName = 'shared_file.md';
+          });
+        }
+      }
+    });
+  }
+
+  void _onSharedFile(String content, String name) {
+    // If the home screen is already mounted, push the reader from there
+    final homeState = _homeScreenKey.currentState;
+    if (homeState != null && homeState.mounted) {
+      homeState.openSharedContent(content, name);
+    } else {
+      // App is still starting — store it so the home screen picks it up
+      if (mounted) setState(() { _sharedContent = content; _sharedName = name; });
+    }
+  }
+
+  Future<void> _toggleTheme() async {
+    final newMode =
+        _themeMode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
+    setState(() => _themeMode = newMode);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('darkMode', newMode == ThemeMode.dark);
   }
 
   @override
@@ -46,13 +118,22 @@ class _MDreadAppState extends State<MDreadApp> {
           brightness: Brightness.dark,
         ),
       ),
-      home: _AppShell(
-        themeMode: _themeMode,
-        onToggleTheme: _toggleTheme,
-      ),
+      home: _isMobile
+          ? MobileHomeScreen(
+              key: _homeScreenKey,
+              themeMode: _themeMode,
+              onToggleTheme: _toggleTheme,
+              initialSharedContent: _sharedContent,
+              initialSharedName: _sharedName,
+            )
+          : _AppShell(
+              themeMode: _themeMode,
+              onToggleTheme: _toggleTheme,
+            ),
     );
   }
 }
+
 
 // ── Shell widget ──────────────────────────────────────────────────────────
 
@@ -70,9 +151,15 @@ class _AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<_AppShell> {
-  XFile? _currentFile;
+  /// Absolute file path of the currently open file.
+  String? _currentFilePath;
+  String? _currentFileName;
   String _content = _sampleMarkdown;
-  bool _isDragging = false;
+
+  /// Incremented each time a file is loaded. Used as a Key on EditorSplitView
+  /// to force Flutter to fully recreate the editor (and its CodeController)
+  /// rather than relying on didUpdateWidget comparison chains.
+  int _fileLoadCount = 0;
 
   /// Currently open sidebar folder path.
   String? _sidebarRootPath;
@@ -82,80 +169,134 @@ class _AppShellState extends State<_AppShell> {
 
   // ── File operations ────────────────────────────────────────────────────
 
+
   Future<void> _openFile() async {
-    const XTypeGroup typeGroup = XTypeGroup(
-      label: 'Markdown',
-      extensions: <String>['md', 'markdown'],
-    );
-    final XFile? file =
-        await openFile(acceptedTypeGroups: <XTypeGroup>[typeGroup]);
-    if (file != null) {
-      await _loadFile(file);
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['md', 'markdown', 'txt'],
+        allowMultiple: false,
+        // Always request bytes — avoids path-based read issues on macOS
+        // (sandboxing) and Android (scoped storage).
+        withData: true,
+      );
+
+      if (result == null || result.files.isEmpty) return;
+      final picked = result.files.first;
+
+      String content;
+      if (picked.bytes != null && picked.bytes!.isNotEmpty) {
+        content = utf8.decode(picked.bytes!, allowMalformed: true);
+      } else if (picked.path != null) {
+        // Fallback to path-based reading if bytes weren't provided.
+        content = await File(picked.path!).readAsString();
+      } else {
+        _showSnack('Could not read file');
+        return;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _currentFilePath = picked.path;
+        _currentFileName = picked.name;
+        _content = content;
+        _fileLoadCount++;
+        // Auto-set sidebar root to the file's parent directory (desktop only).
+        if (_isDesktop && picked.path != null) {
+          _sidebarRootPath ??= p.dirname(picked.path!);
+        }
+      });
+    } catch (e) {
+      _showSnack('Failed to open file: $e');
     }
   }
 
-  Future<void> _loadFile(XFile file) async {
-    final content = await file.readAsString();
-    if (!mounted) return;
-    setState(() {
-      _currentFile = file;
-      _content = content;
-      // Auto-set sidebar root to the file's parent directory if not already set.
-      _sidebarRootPath ??= p.dirname(file.path);
-    });
-  }
-
+  /// Load a file by absolute path (used by the sidebar on desktop).
   Future<void> _loadFilePath(String filePath) async {
-    final file = XFile(filePath);
-    await _loadFile(file);
+    try {
+      final content = await File(filePath).readAsString();
+      if (!mounted) return;
+      setState(() {
+        _currentFilePath = filePath;
+        _currentFileName = p.basename(filePath);
+        _content = content;
+        _fileLoadCount++;
+      });
+    } catch (e) {
+      _showSnack('Failed to open file: $e');
+    }
   }
 
   Future<void> _saveFile() async {
-    if (_currentFile == null) {
-      await _saveFileAs();
-      return;
+    if (_isMobile) {
+      await _shareFileMobile();
+    } else {
+      await _saveFileDesktop();
     }
+  }
 
-    // For desktop:
+  /// Desktop: write directly to the current file path, or prompt for a path.
+  Future<void> _saveFileDesktop() async {
+    if (_currentFilePath != null) {
+      try {
+        await File(_currentFilePath!).writeAsString(_content);
+        _showSnack('File saved');
+      } catch (e) {
+        _showSnack('Failed to save: $e');
+      }
+    } else {
+      await _saveFileAs();
+    }
+  }
+
+  /// Mobile: dump to a temp file and open the native share/export sheet.
+  Future<void> _shareFileMobile() async {
     try {
-      final file = File(_currentFile!.path);
-      await file.writeAsString(_content);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('File saved successfully')),
-        );
-      }
+      final dir = await getTemporaryDirectory();
+      final fileName = _currentFileName ?? 'document.md';
+      final tempFile = File('${dir.path}/$fileName');
+      await tempFile.writeAsString(_content);
+      await Share.shareXFiles(
+        [XFile(tempFile.path, mimeType: 'text/markdown')],
+        subject: fileName,
+      );
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to save file: $e')),
-        );
-      }
+      _showSnack('Failed to export: $e');
     }
   }
 
   Future<void> _saveFileAs() async {
-    const XTypeGroup typeGroup = XTypeGroup(
-      label: 'Markdown',
-      extensions: <String>['md'],
+    if (_isMobile) {
+      // On mobile "Save As" == share sheet
+      await _shareFileMobile();
+      return;
+    }
+
+    // Desktop: system save dialog
+    final savePath = await FilePicker.platform.saveFile(
+      dialogTitle: 'Save Markdown File',
+      fileName: _currentFileName ?? 'untitled.md',
+      type: FileType.custom,
+      allowedExtensions: ['md', 'markdown'],
     );
-    final FileSaveLocation? result = await getSaveLocation(
-      suggestedName: _currentFile?.name ?? 'untitled.md',
-      acceptedTypeGroups: <XTypeGroup>[typeGroup],
-    );
-    if (result != null) {
-      final Uint8List fileData = Uint8List.fromList(_content.codeUnits);
-      final XFile textFile =
-          XFile.fromData(fileData, mimeType: 'text/markdown');
-      await textFile.saveTo(result.path);
+
+    if (savePath != null) {
+      final bytes = Uint8List.fromList(_content.codeUnits);
+      await File(savePath).writeAsBytes(bytes);
       if (!mounted) return;
       setState(() {
-        _currentFile = XFile(result.path);
+        _currentFilePath = savePath;
+        _currentFileName = p.basename(savePath);
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('File saved successfully')),
-      );
+      _showSnack('File saved');
     }
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
   // ── Build ──────────────────────────────────────────────────────────────
@@ -164,113 +305,116 @@ class _AppShellState extends State<_AppShell> {
   Widget build(BuildContext context) {
     final isDark = widget.themeMode == ThemeMode.dark;
 
-    return DropTarget(
-      onDragDone: (detail) async {
-        if (detail.files.isNotEmpty) {
-          final file = detail.files.first;
-          if (file.name.endsWith('.md') || file.name.endsWith('.markdown')) {
-            await _loadFile(file);
-          }
-        }
-      },
-      onDragEntered: (detail) {
-        setState(() => _isDragging = true);
-      },
-      onDragExited: (detail) {
-        setState(() => _isDragging = false);
-      },
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(
-            _currentFile != null
-                ? 'MDread — ${_currentFile!.name}'
-                : 'MDread',
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-          actions: [
-            // Sidebar toggle
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          _currentFileName != null ? 'MDread — $_currentFileName' : 'MDread',
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        actions: [
+          // Sidebar toggle — desktop only
+          if (_isDesktop)
             IconButton(
               icon: const Icon(Icons.account_tree_outlined),
               tooltip: _sidebarVisible ? 'Hide Sidebar' : 'Show Sidebar',
-              onPressed: () {
-                setState(() => _sidebarVisible = !_sidebarVisible);
-              },
+              onPressed: () =>
+                  setState(() => _sidebarVisible = !_sidebarVisible),
             ),
-            // Open file
-            IconButton(
-              icon: const Icon(Icons.folder_open_outlined),
-              tooltip: 'Open File',
-              onPressed: _openFile,
-            ),
-            // Save
-            IconButton(
-              icon: const Icon(Icons.save_outlined),
-              tooltip: 'Save (⌘S)',
-              onPressed: _saveFile,
-            ),
-            // Save As
+          // Open file
+          IconButton(
+            icon: const Icon(Icons.folder_open_outlined),
+            tooltip: 'Open File',
+            onPressed: _openFile,
+          ),
+          // Save / Export
+          IconButton(
+            icon: Icon(_isMobile ? Icons.share_outlined : Icons.save_outlined),
+            tooltip: _isMobile ? 'Export / Share' : 'Save (⌘S)',
+            onPressed: _saveFile,
+          ),
+          // Save As — desktop only (mobile reuses share)
+          if (_isDesktop)
             IconButton(
               icon: const Icon(Icons.save_as_outlined),
               tooltip: 'Save As',
               onPressed: _saveFileAs,
             ),
-            // Theme toggle
-            IconButton(
-              icon: Icon(
-                isDark
-                    ? Icons.light_mode_outlined
-                    : Icons.dark_mode_outlined,
-              ),
-              tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-              onPressed: widget.onToggleTheme,
+          // Theme toggle
+          IconButton(
+            icon: Icon(
+              isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
             ),
-          ],
-        ),
-        body: Container(
-          decoration: BoxDecoration(
-            border: Border.all(
-              color: _isDragging
-                  ? Theme.of(context).colorScheme.primary
-                  : Colors.transparent,
-              width: _isDragging ? 4.0 : 0.0,
-            ),
+            tooltip:
+                isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+            onPressed: widget.onToggleTheme,
           ),
-          child: Row(
-            children: [
-              // ── Sidebar ───────────────────────────────────────────────
-              if (_sidebarVisible) ...[
-                FileSidebar(
-                  rootPath: _sidebarRootPath,
-                  selectedPath: _currentFile?.path,
-                  onFileSelected: _loadFilePath,
-                  onFolderOpened: (folderPath) {
-                    setState(() => _sidebarRootPath = folderPath);
-                  },
-                ),
-                const VerticalDivider(width: 1),
-              ],
-
-              // ── Main editor/preview split ─────────────────────────────
-              Expanded(
-                child: EditorSplitView(
-                  initialContent: _content,
-                  onChanged: (newContent) {
-                    _content = newContent;
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
+        ],
       ),
+      body: _isDesktop ? _buildDesktopBody() : _buildMobileBody(),
+    );
+  }
+
+  // ── Desktop layout ─────────────────────────────────────────────────────
+
+  Widget _buildDesktopBody() {
+    return DropShell(
+      onFileDropped: _loadFilePath,
+      child: Row(
+        children: [
+          // Sidebar (animated show/hide)
+          AnimatedSize(
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeInOutCubic,
+            alignment: Alignment.centerLeft,
+            child: _sidebarVisible
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FileSidebar(
+                        rootPath: _sidebarRootPath,
+                        selectedPath: _currentFilePath,
+                        onFileSelected: _loadFilePath,
+                        onFolderOpened: (folderPath) {
+                          setState(() => _sidebarRootPath = folderPath);
+                        },
+                      ),
+                      const VerticalDivider(width: 1),
+                    ],
+                  )
+                : const SizedBox.shrink(),
+          ),
+          Expanded(
+            child: EditorSplitView(
+              key: ValueKey(_fileLoadCount),
+              initialContent: _content,
+              onChanged: (newContent) => _content = newContent,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Mobile layout ──────────────────────────────────────────────────────
+
+  /// On mobile there is no sidebar and no drag-drop.
+  /// The EditorSplitView handles the narrow-screen tab layout (Edit / Preview)
+  /// automatically via its LayoutBuilder breakpoint.
+  Widget _buildMobileBody() {
+    return EditorSplitView(
+      key: ValueKey(_fileLoadCount),
+      initialContent: _content,
+      onChanged: (newContent) => _content = newContent,
     );
   }
 }
 
+// ── Sample content ─────────────────────────────────────────────────────────
+
 const _sampleMarkdown = '''
 # Welcome to MDread
 
-A GitHub-style Markdown editor and previewer.
+A GitHub-style Markdown editor and previewer for **macOS** and **Android**.
 
 ## Features
 
@@ -281,8 +425,9 @@ A GitHub-style Markdown editor and previewer.
 ### Task List
 - [x] Phase 0 — Project setup
 - [x] Phase 1 — Core markdown rendering
-- [ ] Phase 2 — Editor + Split view
-- [ ] Phase 3 — macOS native integration
+- [x] Phase 2 — Editor + Split view
+- [x] Phase 3 — macOS native integration
+- [x] Phase 4 — Android support
 
 ### Code
 
@@ -294,10 +439,12 @@ void main() {
 
 ### Table
 
-| Feature | Status |
-| ------- | ------ |
-| Preview | ✅ Done |
-| Editor  | 🔨 In progress |
+| Feature       | Status         |
+| ------------- | -------------- |
+| Preview       | ✅ Done        |
+| Editor        | ✅ Done        |
+| macOS         | ✅ Done        |
+| Android       | ✅ Done        |
 
 ### Footnotes
 

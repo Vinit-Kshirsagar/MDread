@@ -126,21 +126,20 @@ class _EditorPaneState extends State<EditorPane> {
   }
 
   @override
-  void didUpdateWidget(EditorPane oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialContent != widget.initialContent) {
-      if (_controller.text != widget.initialContent) {
-        _controller.text = widget.initialContent;
-      }
-    }
-  }
-
-  @override
   void dispose() {
     _controller.removeListener(_onTextChanged);
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(EditorPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialContent != oldWidget.initialContent &&
+        widget.initialContent != _controller.text) {
+      _controller.text = widget.initialContent;
+    }
   }
 
   @override

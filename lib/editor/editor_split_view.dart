@@ -42,7 +42,6 @@ class _EditorSplitViewState extends State<EditorSplitView>
   // Scroll controllers for synchronized scrolling
   late final ScrollController _editorScrollController;
   late final ScrollController _previewScrollController;
-  bool _syncingScroll = false;
 
   static const _narrowBreakpoint = 700.0;
   static const _debounceMs = 300;
@@ -56,67 +55,62 @@ class _EditorSplitViewState extends State<EditorSplitView>
 
     _editorScrollController = ScrollController();
     _previewScrollController = ScrollController();
-
-    _editorScrollController.addListener(_onEditorScroll);
-    _previewScrollController.addListener(_onPreviewScroll);
-  }
-
-  @override
-  void didUpdateWidget(EditorSplitView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialContent != widget.initialContent) {
-      _content = widget.initialContent;
-      _previewContent = widget.initialContent;
-    }
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
     _tabController.dispose();
-    _editorScrollController.removeListener(_onEditorScroll);
-    _previewScrollController.removeListener(_onPreviewScroll);
     _editorScrollController.dispose();
     _previewScrollController.dispose();
     super.dispose();
   }
 
-  // ── Synchronized scrolling ───────────────────────────────────────────────
-  // We use a fraction-of-total approach, but only when the user is actively
-  // dragging (not programmatic jumps). The _syncingScroll guard prevents loops.
-
-  void _onEditorScroll() {
-    if (_syncingScroll) return;
-    if (!_editorScrollController.hasClients ||
-        !_previewScrollController.hasClients) {
-      return;
+  @override
+  void didUpdateWidget(EditorSplitView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialContent != oldWidget.initialContent) {
+      setState(() {
+        _content = widget.initialContent;
+        _previewContent = widget.initialContent;
+      });
     }
-
-    final ePos = _editorScrollController.position;
-    final pPos = _previewScrollController.position;
-    if (ePos.maxScrollExtent <= 0 || pPos.maxScrollExtent <= 0) { return; }
-
-    final ratio = ePos.pixels / ePos.maxScrollExtent;
-    _syncingScroll = true;
-    _previewScrollController.jumpTo(ratio * pPos.maxScrollExtent);
-    _syncingScroll = false;
   }
 
-  void _onPreviewScroll() {
-    if (_syncingScroll) return;
-    if (!_editorScrollController.hasClients ||
-        !_previewScrollController.hasClients) {
-      return;
+  // Which pane is actively being scrolled by the user
+  String? _activeScroller;
+
+  // ── Synchronized scrolling ───────────────────────────────────────────────
+
+  bool _isNarrow = false;
+
+  bool _handleScrollNotification(ScrollNotification notification, String source) {
+    if (_isNarrow) return false;
+
+    if (notification is ScrollStartNotification) {
+      _activeScroller ??= source;
+    } else if (notification is ScrollEndNotification) {
+      if (_activeScroller == source) _activeScroller = null;
     }
 
-    final ePos = _editorScrollController.position;
-    final pPos = _previewScrollController.position;
-    if (ePos.maxScrollExtent <= 0 || pPos.maxScrollExtent <= 0) { return; }
+    if (notification is ScrollUpdateNotification && _activeScroller == source) {
+      if (!_editorScrollController.hasClients || !_previewScrollController.hasClients) {
+        return false;
+      }
+      
+      final ePos = _editorScrollController.position;
+      final pPos = _previewScrollController.position;
+      if (ePos.maxScrollExtent <= 0 || pPos.maxScrollExtent <= 0) return false;
 
-    final ratio = pPos.pixels / pPos.maxScrollExtent;
-    _syncingScroll = true;
-    _editorScrollController.jumpTo(ratio * ePos.maxScrollExtent);
-    _syncingScroll = false;
+      if (source == 'editor') {
+        final ratio = ePos.pixels / ePos.maxScrollExtent;
+        _previewScrollController.jumpTo(ratio * pPos.maxScrollExtent);
+      } else {
+        final ratio = pPos.pixels / pPos.maxScrollExtent;
+        _editorScrollController.jumpTo(ratio * ePos.maxScrollExtent);
+      }
+    }
+    return false;
   }
 
   // ── Editor change ────────────────────────────────────────────────────────
@@ -146,6 +140,7 @@ class _EditorSplitViewState extends State<EditorSplitView>
     return LayoutBuilder(
       builder: (context, constraints) {
         final isNarrow = constraints.maxWidth < _narrowBreakpoint;
+        _isNarrow = isNarrow;
         return Column(
           children: [
             // Top toolbar: mode switcher
@@ -153,7 +148,12 @@ class _EditorSplitViewState extends State<EditorSplitView>
             Expanded(
               child: isNarrow
                   ? _buildTabLayout()
-                  : _buildSplitLayout(constraints.maxWidth),
+                  : AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 300),
+                      switchInCurve: Curves.easeOut,
+                      switchOutCurve: Curves.easeIn,
+                      child: _buildSplitLayout(constraints.maxWidth),
+                    ),
             ),
           ],
         );
@@ -209,14 +209,20 @@ class _EditorSplitViewState extends State<EditorSplitView>
           child: TabBarView(
             controller: _tabController,
             children: [
-              EditorPane(
-                initialContent: _content,
-                onChanged: _onEditorChanged,
-                scrollController: _editorScrollController,
+              NotificationListener<ScrollNotification>(
+                onNotification: (n) => _handleScrollNotification(n, 'editor'),
+                child: EditorPane(
+                  initialContent: _content,
+                  onChanged: _onEditorChanged,
+                  scrollController: _editorScrollController,
+                ),
               ),
-              MarkdownPreview(
-                data: _previewContent,
-                scrollController: _previewScrollController,
+              NotificationListener<ScrollNotification>(
+                onNotification: (n) => _handleScrollNotification(n, 'preview'),
+                child: MarkdownPreview(
+                  data: _previewContent,
+                  scrollController: _previewScrollController,
+                ),
               ),
             ],
           ),
@@ -230,12 +236,14 @@ class _EditorSplitViewState extends State<EditorSplitView>
     switch (_viewMode) {
       case ViewMode.previewOnly:
         return MarkdownPreview(
+          key: const ValueKey('previewOnly'),
           data: _previewContent,
           scrollController: _previewScrollController,
         );
 
       case ViewMode.editorOnly:
         return EditorPane(
+          key: const ValueKey('editorOnly'),
           initialContent: _content,
           onChanged: _onEditorChanged,
           scrollController: _editorScrollController,
@@ -248,13 +256,17 @@ class _EditorSplitViewState extends State<EditorSplitView>
         final previewWidth = availableWidth * (1 - _splitRatio);
 
         return Row(
+          key: const ValueKey('split'),
           children: [
             SizedBox(
               width: editorWidth,
-              child: EditorPane(
-                initialContent: _content,
-                onChanged: _onEditorChanged,
-                scrollController: _editorScrollController,
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (n) => _handleScrollNotification(n, 'editor'),
+                child: EditorPane(
+                  initialContent: _content,
+                  onChanged: _onEditorChanged,
+                  scrollController: _editorScrollController,
+                ),
               ),
             ),
             GestureDetector(
@@ -264,9 +276,12 @@ class _EditorSplitViewState extends State<EditorSplitView>
             ),
             SizedBox(
               width: previewWidth,
-              child: MarkdownPreview(
-                data: _previewContent,
-                scrollController: _previewScrollController,
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (n) => _handleScrollNotification(n, 'preview'),
+                child: MarkdownPreview(
+                  data: _previewContent,
+                  scrollController: _previewScrollController,
+                ),
               ),
             ),
           ],

@@ -32,6 +32,10 @@ class MarkdownPreview extends StatelessWidget {
       selectable: true,
       controller: scrollController,
       extensionSet: extensionSet,
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       styleSheet: isDark
           ? MarkdownThemes.gitHubDark(context)
           : MarkdownThemes.gitHubLight(context),

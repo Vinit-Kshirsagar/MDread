@@ -36,14 +36,15 @@ dependencies:
   cupertino_icons: ^1.0.8
   flutter_code_editor: ^0.3.5
   highlight: ^0.7.0
-  file_selector: ^1.1.0
+  file_picker: ^8.1.7
   path: ^1.9.0
   desktop_drop: ^0.8.3
-  macos_ui: ^2.2.2
   watcher: ^1.2.1
   path_provider: ^2.1.6
   flutter_markdown_plus: ^1.0.12
   markdown: ^7.3.1
+  shared_preferences: ^2.5.5
+  share_plus: ^10.1.4
 
 dev_dependencies:
   flutter_test:

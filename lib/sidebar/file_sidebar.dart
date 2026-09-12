@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
@@ -112,7 +112,9 @@ class _FileSidebarState extends State<FileSidebar> {
   }
 
   Future<void> _pickFolder() async {
-    final dirPath = await getDirectoryPath(confirmButtonText: 'Open Folder');
+    final dirPath = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: 'Open Folder',
+    );
     if (dirPath != null && mounted) {
       widget.onFolderOpened(dirPath);
     }
