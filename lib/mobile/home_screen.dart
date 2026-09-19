@@ -205,7 +205,7 @@ class MobileHomeScreenState extends State<MobileHomeScreen>
 
       String content;
       if (picked.bytes != null && picked.bytes!.isNotEmpty) {
-        content = utf8.decode(picked.bytes!, allowMalformed: true);
+        content = const Utf8Decoder(allowMalformed: true).convert(picked.bytes!);
       } else if (picked.path != null) {
         content = await File(picked.path!).readAsString();
       } else {

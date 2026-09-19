@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -82,8 +83,7 @@ class _MobileReaderScreenState extends State<MobileReaderScreen> {
 
       String content;
       if (picked.bytes != null && picked.bytes!.isNotEmpty) {
-        content =
-            String.fromCharCodes(picked.bytes!); // fast decode for text
+        content = const Utf8Decoder(allowMalformed: true).convert(picked.bytes!);
       } else if (picked.path != null) {
         content = await File(picked.path!).readAsString();
       } else {
