@@ -227,6 +227,42 @@ class _AppShellState extends State<_AppShell> {
     }
   }
 
+  /// Create a new blank Markdown file.
+  /// On desktop: shows a save dialog to pick the location.
+  /// On mobile: opens an empty editor (saved later via share/export).
+  Future<void> _newFile() async {
+    if (_isDesktop) {
+      final savePath = await FilePicker.platform.saveFile(
+        dialogTitle: 'Create New Markdown File',
+        fileName: 'untitled.md',
+        type: FileType.custom,
+        allowedExtensions: ['md', 'markdown'],
+      );
+      if (savePath == null) return;
+      // Write an empty file to disk.
+      final file = File(savePath);
+      await file.writeAsString('');
+      if (!mounted) return;
+      setState(() {
+        _currentFilePath = savePath;
+        _currentFileName = p.basename(savePath);
+        _content = '';
+        _fileLoadCount++;
+        _sidebarRootPath ??= p.dirname(savePath);
+      });
+      _showSnack('Created ${p.basename(savePath)}');
+    } else {
+      // Mobile: just clear the editor for a fresh document.
+      if (!mounted) return;
+      setState(() {
+        _currentFilePath = null;
+        _currentFileName = null;
+        _content = '';
+        _fileLoadCount++;
+      });
+    }
+  }
+
   Future<void> _saveFile() async {
     if (_isMobile) {
       await _shareFileMobile();
@@ -320,6 +356,12 @@ class _AppShellState extends State<_AppShell> {
               onPressed: () =>
                   setState(() => _sidebarVisible = !_sidebarVisible),
             ),
+          // New file
+          IconButton(
+            icon: const Icon(Icons.add_outlined),
+            tooltip: 'New File',
+            onPressed: _newFile,
+          ),
           // Open file
           IconButton(
             icon: const Icon(Icons.folder_open_outlined),
