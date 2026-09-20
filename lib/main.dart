@@ -56,6 +56,9 @@ class _MDreadAppState extends State<MDreadApp> {
   /// Key used to reach MobileHomeScreen's state for late intent deliveries.
   final GlobalKey<MobileHomeScreenState> _homeScreenKey = GlobalKey();
 
+  /// Key used to reach _AppShellState for late file-open deliveries (macOS).
+  final GlobalKey<_AppShellState> _shellKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
@@ -63,6 +66,49 @@ class _MDreadAppState extends State<MDreadApp> {
     if (_isMobile) {
       _setupIntentChannel();
     }
+    if (!kIsWeb && Platform.isMacOS) {
+      _setupMacosFilePolling();
+    }
+  }
+
+  /// macOS cold-launch file info read from the temp JSON file Swift wrote.
+  Map<String, String>? _macosInitialFileInfo;
+  Timer? _macosFilePollTimer;
+
+  void _setupMacosFilePolling() {
+    _checkTempFile();
+    _macosFilePollTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      _checkTempFile();
+    });
+  }
+
+  Future<void> _checkTempFile() async {
+    try {
+      final dir = await getTemporaryDirectory();
+      final tempFile = File('${dir.path}/mdread_pending.json');
+      if (!tempFile.existsSync()) return;
+      
+      final raw = jsonDecode(tempFile.readAsStringSync()) as Map;
+      final info = Map<String, String>.from(raw);
+      
+      // Delete the file so we don't process it again
+      tempFile.deleteSync();
+
+      if (!mounted) return;
+      if (_shellKey.currentState != null) {
+        _shellKey.currentState!.loadFileInfo(info['path']!, info['content']!);
+      } else {
+        setState(() => _macosInitialFileInfo = info);
+      }
+    } catch (e) {
+      debugPrint('Error reading pending file: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _macosFilePollTimer?.cancel();
+    super.dispose();
   }
 
   void _setupIntentChannel() {
@@ -127,8 +173,10 @@ class _MDreadAppState extends State<MDreadApp> {
               initialSharedName: _sharedName,
             )
           : _AppShell(
+              key: _shellKey,
               themeMode: _themeMode,
               onToggleTheme: _toggleTheme,
+              initialFileInfo: _macosInitialFileInfo,
             ),
     );
   }
@@ -140,10 +188,14 @@ class _MDreadAppState extends State<MDreadApp> {
 class _AppShell extends StatefulWidget {
   final ThemeMode themeMode;
   final VoidCallback onToggleTheme;
+  /// Pre-read file from macOS: {"path": ..., "content": ...}
+  final Map<String, String>? initialFileInfo;
 
   const _AppShell({
+    super.key,
     required this.themeMode,
     required this.onToggleTheme,
+    this.initialFileInfo,
   });
 
   @override
@@ -155,6 +207,17 @@ class _AppShellState extends State<_AppShell> {
   String? _currentFilePath;
   String? _currentFileName;
   String _content = _sampleMarkdown;
+
+  @override
+  void initState() {
+    super.initState();
+    final info = widget.initialFileInfo;
+    if (info != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        loadFileInfo(info['path']!, info['content']!);
+      });
+    }
+  }
 
   /// Incremented each time a file is loaded. Used as a Key on EditorSplitView
   /// to force Flutter to fully recreate the editor (and its CodeController)
@@ -221,10 +284,36 @@ class _AppShellState extends State<_AppShell> {
         _currentFileName = p.basename(filePath);
         _content = content;
         _fileLoadCount++;
+        // Auto-set sidebar root to the file's parent directory.
+        if (_isDesktop) {
+          _sidebarRootPath ??= p.dirname(filePath);
+        }
       });
     } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _currentFilePath = filePath;
+        _currentFileName = p.basename(filePath);
+        _content = '# Error loading file\n\n```text\n$e\n```\n\nPath: `$filePath`';
+        _fileLoadCount++;
+      });
       _showSnack('Failed to open file: $e');
     }
+  }
+
+  /// Called by the macOS channel when the content has already been read by
+  /// Swift (bypasses Dart File I/O, which can fail due to sandboxing).
+  void loadFileInfo(String filePath, String content) {
+    if (!mounted) return;
+    setState(() {
+      _currentFilePath = filePath;
+      _currentFileName = p.basename(filePath);
+      _content = content;
+      _fileLoadCount++;
+      if (_isDesktop) {
+        _sidebarRootPath ??= p.dirname(filePath);
+      }
+    });
   }
 
   /// Create a new blank Markdown file.
@@ -262,6 +351,8 @@ class _AppShellState extends State<_AppShell> {
       });
     }
   }
+
+
 
   Future<void> _saveFile() async {
     if (_isMobile) {
