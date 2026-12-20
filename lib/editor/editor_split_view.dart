@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../editor/document_search.dart';
 import '../editor/editor_pane.dart';
 import '../preview/markdown_preview.dart';
 
@@ -14,10 +16,29 @@ class EditorSplitView extends StatefulWidget {
   final String initialContent;
   final void Function(String)? onChanged;
 
+  /// When set, the parent owns the visible panes. Used by the macOS menus
+  /// and toolbar. When null, the view keeps its own mode.
+  final ViewMode? viewMode;
+  final ValueChanged<ViewMode>? onViewModeChanged;
+
+  /// The Preview / Split / Edit bar. Hidden when a native toolbar owns it.
+  final bool showModeBar;
+
+  /// When false, always use the wide layout, even in a narrow window.
+  final bool adaptiveLayout;
+
+  /// Opens find from a menu or toolbar outside this view.
+  final DocumentSearchController? searchController;
+
   const EditorSplitView({
     super.key,
     this.initialContent = '',
     this.onChanged,
+    this.viewMode,
+    this.onViewModeChanged,
+    this.showModeBar = true,
+    this.adaptiveLayout = true,
+    this.searchController,
   });
 
   @override
@@ -46,6 +67,16 @@ class _EditorSplitViewState extends State<EditorSplitView>
   static const _narrowBreakpoint = 700.0;
   static const _debounceMs = 300;
 
+  late final FocusNode _searchFocus;
+  final _searchText = TextEditingController();
+  bool _searchOpen = false;
+  bool _caseSensitive = false;
+  List<SearchMatch> _matches = const [];
+  int _matchIndex = 0;
+
+  SearchMatch? get _activeMatch =>
+      _matches.isEmpty ? null : _matches[_matchIndex];
+
   @override
   void initState() {
     super.initState();
@@ -55,10 +86,15 @@ class _EditorSplitViewState extends State<EditorSplitView>
 
     _editorScrollController = ScrollController();
     _previewScrollController = ScrollController();
+    _searchFocus = FocusNode(onKeyEvent: _onSearchKey);
+    widget.searchController?.addListener(_onSearchCommand);
   }
 
   @override
   void dispose() {
+    widget.searchController?.removeListener(_onSearchCommand);
+    _searchFocus.dispose();
+    _searchText.dispose();
     _debounce?.cancel();
     _tabController.dispose();
     _editorScrollController.dispose();
@@ -66,10 +102,129 @@ class _EditorSplitViewState extends State<EditorSplitView>
     super.dispose();
   }
 
+  KeyEventResult _onSearchKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      _closeSearch();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.enter &&
+        HardwareKeyboard.instance.isShiftPressed) {
+      _previousMatch();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _onSearchCommand() {
+    switch (widget.searchController?.take()) {
+      case SearchCommand.open:
+        _openSearch();
+      case SearchCommand.next:
+        _nextMatch();
+      case SearchCommand.previous:
+        _previousMatch();
+      case null:
+        break;
+    }
+  }
+
+  void _openSearch() {
+    if (_isNarrow) {
+      _tabController.animateTo(0);
+    } else if (_effectiveViewMode == ViewMode.previewOnly) {
+      _selectViewMode(ViewMode.split);
+    }
+    setState(() => _searchOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocus.requestFocus();
+    });
+  }
+
+  void _closeSearch() {
+    _searchFocus.unfocus();
+    setState(() {
+      _searchOpen = false;
+      _searchText.clear();
+      _matches = const [];
+      _matchIndex = 0;
+    });
+  }
+
+  void _updateQuery(String query) {
+    final matches = findMatches(_content, query, caseSensitive: _caseSensitive);
+    setState(() {
+      _matches = matches;
+      _matchIndex = 0;
+    });
+    _scrollPreviewToActiveMatch();
+  }
+
+  void _toggleCase() {
+    final matches = findMatches(
+      _content,
+      _searchText.text,
+      caseSensitive: !_caseSensitive,
+    );
+    setState(() {
+      _caseSensitive = !_caseSensitive;
+      _matches = matches;
+      _matchIndex = 0;
+    });
+    _scrollPreviewToActiveMatch();
+  }
+
+  void _nextMatch() {
+    if (_matches.isEmpty) return;
+    setState(() => _matchIndex = (_matchIndex + 1) % _matches.length);
+    _scrollPreviewToActiveMatch();
+  }
+
+  void _previousMatch() {
+    if (_matches.isEmpty) return;
+    setState(
+      () => _matchIndex = (_matchIndex - 1 + _matches.length) % _matches.length,
+    );
+    _scrollPreviewToActiveMatch();
+  }
+
+  void _scrollPreviewToActiveMatch() {
+    final match = _activeMatch;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || match == null) return;
+      final scroll = _previewScrollController;
+      if (!scroll.hasClients || _content.isEmpty) return;
+      final ratio = match.start / _content.length;
+      final target = ratio * scroll.position.maxScrollExtent;
+      scroll.jumpTo(target.clamp(0.0, scroll.position.maxScrollExtent));
+    });
+  }
+
+  ViewMode get _effectiveViewMode => widget.viewMode ?? _viewMode;
+
+  void _selectViewMode(ViewMode mode) {
+    widget.onViewModeChanged?.call(mode);
+    if (widget.viewMode == null) {
+      setState(() => _viewMode = mode);
+    }
+  }
+
   @override
   void didUpdateWidget(EditorSplitView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.searchController != oldWidget.searchController) {
+      oldWidget.searchController?.removeListener(_onSearchCommand);
+      widget.searchController?.addListener(_onSearchCommand);
+    }
+    if (widget.viewMode != null && widget.viewMode != oldWidget.viewMode) {
+      _debounce?.cancel();
+      _previewContent = _content;
+    }
     if (widget.initialContent != oldWidget.initialContent) {
+      _searchOpen = false;
+      _searchText.clear();
+      _matches = const [];
+      _matchIndex = 0;
       setState(() {
         _content = widget.initialContent;
         _previewContent = widget.initialContent;
@@ -84,7 +239,10 @@ class _EditorSplitViewState extends State<EditorSplitView>
 
   bool _isNarrow = false;
 
-  bool _handleScrollNotification(ScrollNotification notification, String source) {
+  bool _handleScrollNotification(
+    ScrollNotification notification,
+    String source,
+  ) {
     if (_isNarrow) return false;
 
     if (notification is ScrollStartNotification) {
@@ -94,10 +252,11 @@ class _EditorSplitViewState extends State<EditorSplitView>
     }
 
     if (notification is ScrollUpdateNotification && _activeScroller == source) {
-      if (!_editorScrollController.hasClients || !_previewScrollController.hasClients) {
+      if (!_editorScrollController.hasClients ||
+          !_previewScrollController.hasClients) {
         return false;
       }
-      
+
       final ePos = _editorScrollController.position;
       final pPos = _previewScrollController.position;
       if (ePos.maxScrollExtent <= 0 || pPos.maxScrollExtent <= 0) return false;
@@ -128,8 +287,10 @@ class _EditorSplitViewState extends State<EditorSplitView>
 
   void _onDividerDrag(DragUpdateDetails details, double totalWidth) {
     setState(() {
-      _splitRatio =
-          (_splitRatio + details.delta.dx / totalWidth).clamp(0.2, 0.8);
+      _splitRatio = (_splitRatio + details.delta.dx / totalWidth).clamp(
+        0.2,
+        0.8,
+      );
     });
   }
 
@@ -139,23 +300,62 @@ class _EditorSplitViewState extends State<EditorSplitView>
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isNarrow = constraints.maxWidth < _narrowBreakpoint;
+        final isNarrow =
+            widget.adaptiveLayout && constraints.maxWidth < _narrowBreakpoint;
         _isNarrow = isNarrow;
-        return Column(
-          children: [
-            // Top toolbar: mode switcher
-            if (!isNarrow) _buildModeBar(),
-            Expanded(
-              child: isNarrow
-                  ? _buildTabLayout()
-                  : AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 300),
-                      switchInCurve: Curves.easeOut,
-                      switchOutCurve: Curves.easeIn,
-                      child: _buildSplitLayout(constraints.maxWidth),
-                    ),
+        return Shortcuts(
+          shortcuts: documentSearchShortcuts,
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              OpenSearchIntent: CallbackAction<OpenSearchIntent>(
+                onInvoke: (_) {
+                  _openSearch();
+                  return null;
+                },
+              ),
+              FindNextIntent: CallbackAction<FindNextIntent>(
+                onInvoke: (_) {
+                  _nextMatch();
+                  return null;
+                },
+              ),
+              FindPreviousIntent: CallbackAction<FindPreviousIntent>(
+                onInvoke: (_) {
+                  _previousMatch();
+                  return null;
+                },
+              ),
+            },
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_searchOpen)
+                  DocumentFindBar(
+                    controller: _searchText,
+                    focusNode: _searchFocus,
+                    matchCount: _matches.length,
+                    activeIndex: _matchIndex,
+                    caseSensitive: _caseSensitive,
+                    onChanged: _updateQuery,
+                    onNext: _nextMatch,
+                    onPrevious: _previousMatch,
+                    onToggleCase: _toggleCase,
+                    onClose: _closeSearch,
+                  ),
+                if (!isNarrow && widget.showModeBar) _buildModeBar(),
+                Expanded(
+                  child: isNarrow
+                      ? _buildTabLayout()
+                      : AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 300),
+                          switchInCurve: Curves.easeOut,
+                          switchOutCurve: Curves.easeIn,
+                          child: _buildSplitLayout(constraints.maxWidth),
+                        ),
+                ),
+              ],
             ),
-          ],
+          ),
         );
       },
     );
@@ -170,8 +370,7 @@ class _EditorSplitViewState extends State<EditorSplitView>
         children: [
           SegmentedButton<ViewMode>(
             style: SegmentedButton.styleFrom(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               visualDensity: VisualDensity.compact,
             ),
@@ -192,8 +391,8 @@ class _EditorSplitViewState extends State<EditorSplitView>
                 icon: Icon(Icons.edit_outlined, size: 16),
               ),
             ],
-            selected: {_viewMode},
-            onSelectionChanged: (s) => setState(() => _viewMode = s.first),
+            selected: {_effectiveViewMode},
+            onSelectionChanged: (s) => _selectViewMode(s.first),
           ),
         ],
       ),
@@ -215,6 +414,7 @@ class _EditorSplitViewState extends State<EditorSplitView>
                   initialContent: _content,
                   onChanged: _onEditorChanged,
                   scrollController: _editorScrollController,
+                  searchMatch: _searchOpen ? _activeMatch : null,
                 ),
               ),
               NotificationListener<ScrollNotification>(
@@ -233,7 +433,7 @@ class _EditorSplitViewState extends State<EditorSplitView>
 
   /// Wide-screen layout, respects [_viewMode].
   Widget _buildSplitLayout(double totalWidth) {
-    switch (_viewMode) {
+    switch (_effectiveViewMode) {
       case ViewMode.previewOnly:
         return MarkdownPreview(
           key: const ValueKey('previewOnly'),
@@ -247,6 +447,7 @@ class _EditorSplitViewState extends State<EditorSplitView>
           initialContent: _content,
           onChanged: _onEditorChanged,
           scrollController: _editorScrollController,
+          searchMatch: _searchOpen ? _activeMatch : null,
         );
 
       case ViewMode.split:
@@ -266,6 +467,7 @@ class _EditorSplitViewState extends State<EditorSplitView>
                   initialContent: _content,
                   onChanged: _onEditorChanged,
                   scrollController: _editorScrollController,
+                  searchMatch: _searchOpen ? _activeMatch : null,
                 ),
               ),
             ),

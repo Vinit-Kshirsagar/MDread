@@ -3,6 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_code_editor/flutter_code_editor.dart';
 import 'package:highlight/languages/markdown.dart';
 
+import 'package:mdread/core/document_text_scale.dart';
+
+import 'document_search.dart';
+
 /// A markdown-aware code editor pane with line numbers,
 /// syntax highlighting, debounced content-change callbacks,
 /// auto-indent on list items, and optional synchronized scrolling.
@@ -16,12 +20,16 @@ class EditorPane extends StatefulWidget {
   /// Override theme; if null, reads from [Theme.of(context)].
   final bool? darkMode;
 
+  /// When set, the editor selects this range and scrolls it into view.
+  final SearchMatch? searchMatch;
+
   const EditorPane({
     super.key,
     required this.initialContent,
     this.onChanged,
     this.scrollController,
     this.darkMode,
+    this.searchMatch,
   });
 
   @override
@@ -49,6 +57,12 @@ class _EditorPaneState extends State<EditorPane> {
       language: markdown,
     );
     _controller.addListener(_onTextChanged);
+    final match = widget.searchMatch;
+    if (match != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _reveal(match);
+      });
+    }
   }
 
   void _onTextChanged() {
@@ -90,16 +104,13 @@ class _EditorPaneState extends State<EditorPane> {
           final lineEnd = selection.baseOffset;
           _controller.value = _controller.value.copyWith(
             text: text.replaceRange(lineStart, lineEnd, ''),
-            selection: TextSelection.collapsed(
-              offset: lineStart,
-            ),
+            selection: TextSelection.collapsed(offset: lineStart),
           );
         } else {
           // Non-empty list item → continue with the same prefix.
           // For numbered lists increment the number.
           String newPrefix = prefix;
-          final numberedMatch =
-              RegExp(r'^(\s*)(\d+)\. $').firstMatch(prefix);
+          final numberedMatch = RegExp(r'^(\s*)(\d+)\. $').firstMatch(prefix);
           if (numberedMatch != null) {
             final indent = numberedMatch.group(1)!;
             final num = int.parse(numberedMatch.group(2)!);
@@ -117,8 +128,7 @@ class _EditorPaneState extends State<EditorPane> {
   void _insertText(String text) {
     final sel = _controller.selection;
     final current = _controller.text;
-    final newText =
-        current.replaceRange(sel.start, sel.end, text);
+    final newText = current.replaceRange(sel.start, sel.end, text);
     _controller.value = _controller.value.copyWith(
       text: newText,
       selection: TextSelection.collapsed(offset: sel.start + text.length),
@@ -140,18 +150,38 @@ class _EditorPaneState extends State<EditorPane> {
         widget.initialContent != _controller.text) {
       _controller.text = widget.initialContent;
     }
+    if (widget.searchMatch != oldWidget.searchMatch &&
+        widget.searchMatch != null) {
+      _reveal(widget.searchMatch!);
+    }
+  }
+
+  void _reveal(SearchMatch match) {
+    final text = _controller.text;
+    if (match.start < 0 || match.start > text.length) return;
+    final end = (match.start + match.length).clamp(0, text.length);
+    _controller.selection = TextSelection(
+      baseOffset: match.start,
+      extentOffset: end,
+    );
+    final scroll = widget.scrollController;
+    if (scroll == null || !scroll.hasClients || text.isEmpty) return;
+    final ratio = match.start / text.length;
+    final target = ratio * scroll.position.maxScrollExtent;
+    scroll.jumpTo(target.clamp(0.0, scroll.position.maxScrollExtent));
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = widget.darkMode ??
-        (Theme.of(context).brightness == Brightness.dark);
+    final isDark =
+        widget.darkMode ?? (Theme.of(context).brightness == Brightness.dark);
+    final scale = DocumentTextScale.scaleOf(context);
 
     final theme = isDark ? _githubDarkEditorTheme : _githubLightEditorTheme;
-    final bgColor =
-        isDark ? const Color(0xFF0D1117) : const Color(0xFFFFFFFF);
-    final gutterColor =
-        isDark ? const Color(0xFF161B22) : const Color(0xFFF6F8FA);
+    final bgColor = isDark ? const Color(0xFF0D1117) : const Color(0xFFFFFFFF);
+    final gutterColor = isDark
+        ? const Color(0xFF161B22)
+        : const Color(0xFFF6F8FA);
 
     return CodeTheme(
       data: CodeThemeData(styles: theme),
@@ -162,18 +192,17 @@ class _EditorPaneState extends State<EditorPane> {
           focusNode: _focusNode,
           textStyle: TextStyle(
             fontFamily: 'Courier',
-            fontSize: 14,
+            fontSize: 14 * scale,
             height: 1.6,
             color: isDark ? const Color(0xFFC9D1D9) : const Color(0xFF24292E),
           ),
           gutterStyle: GutterStyle(
-            width: 48,
+            width: 48 * scale,
             textAlign: TextAlign.right,
             background: gutterColor,
             textStyle: TextStyle(
-              color:
-                  isDark ? const Color(0xFF6E7681) : const Color(0xFF6A737D),
-              fontSize: 12,
+              color: isDark ? const Color(0xFFB1BAC4) : const Color(0xFF6A737D),
+              fontSize: 12 * scale,
             ),
           ),
           expands: false,
@@ -198,11 +227,17 @@ const _githubLightEditorTheme = {
   'number': TextStyle(color: Color(0xFF005CC5)),
   'title': TextStyle(color: Color(0xFF6F42C1), fontWeight: FontWeight.bold),
   'section': TextStyle(color: Color(0xFF6F42C1), fontWeight: FontWeight.bold),
-  'emphasis': TextStyle(fontStyle: FontStyle.italic),
-  'strong': TextStyle(fontWeight: FontWeight.bold),
-  'link': TextStyle(color: Color(0xFF0366D6), decoration: TextDecoration.underline),
+  'emphasis': TextStyle(fontStyle: FontStyle.italic, color: Color(0xFF24292E)),
+  'strong': TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF24292E)),
+  'link': TextStyle(
+    color: Color(0xFF0366D6),
+    decoration: TextDecoration.underline,
+  ),
   'quote': TextStyle(color: Color(0xFF6A737D)),
-  'code': TextStyle(color: Color(0xFF24292E), backgroundColor: Color(0xFFF6F8FA)),
+  'code': TextStyle(
+    color: Color(0xFF24292E),
+    backgroundColor: Color(0xFFF6F8FA),
+  ),
   'bullet': TextStyle(color: Color(0xFFD73A49)),
 };
 
@@ -219,10 +254,16 @@ const _githubDarkEditorTheme = {
   'number': TextStyle(color: Color(0xFF79C0FF)),
   'title': TextStyle(color: Color(0xFFD2A8FF), fontWeight: FontWeight.bold),
   'section': TextStyle(color: Color(0xFFD2A8FF), fontWeight: FontWeight.bold),
-  'emphasis': TextStyle(fontStyle: FontStyle.italic),
-  'strong': TextStyle(fontWeight: FontWeight.bold),
-  'link': TextStyle(color: Color(0xFF58A6FF), decoration: TextDecoration.underline),
-  'quote': TextStyle(color: Color(0xFF8B949E)),
-  'code': TextStyle(color: Color(0xFFC9D1D9), backgroundColor: Color(0xFF161B22)),
+  'emphasis': TextStyle(fontStyle: FontStyle.italic, color: Color(0xFFC9D1D9)),
+  'strong': TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFC9D1D9)),
+  'link': TextStyle(
+    color: Color(0xFF58A6FF),
+    decoration: TextDecoration.underline,
+  ),
+  'quote': TextStyle(color: Color(0xFFB1BAC4)),
+  'code': TextStyle(
+    color: Color(0xFFC9D1D9),
+    backgroundColor: Color(0xFF161B22),
+  ),
   'bullet': TextStyle(color: Color(0xFFFF7B72)),
 };
