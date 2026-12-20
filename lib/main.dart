@@ -2,42 +2,62 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:macos_ui/macos_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:mdread/core/document_text_scale.dart';
+import 'package:mdread/core/recent_files.dart';
 import 'package:mdread/drop/drop_shell.dart';
 import 'package:mdread/editor/editor_split_view.dart';
+import 'package:mdread/macos/macos_shell.dart';
 import 'package:mdread/mobile/home_screen.dart';
 import 'package:mdread/sidebar/file_sidebar.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb && Platform.isMacOS) {
+    await const MacosWindowUtilsConfig().apply();
+    await WindowManipulator.setWindowMinSize(const Size(860, 560));
+  }
   final prefs = await SharedPreferences.getInstance();
   final isDark = prefs.getBool('darkMode') ?? false;
-  runApp(MDreadApp(initialDarkMode: isDark));
+  final storedScale = prefs.getInt('textScalePercent') ?? 100;
+  final textPercent = textScaleSteps.contains(storedScale) ? storedScale : 100;
+  runApp(MDreadApp(initialDarkMode: isDark, initialTextPercent: textPercent));
 }
 
 // ── Platform helpers ───────────────────────────────────────────────────────
 
 /// True when the app is running on a mobile platform (Android or iOS).
-bool get _isMobile =>
-    !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+bool get _isMobile => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
 /// True when the app is running on a desktop platform (macOS/Windows/Linux).
 bool get _isDesktop =>
     !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
 
+/// Native macOS chrome. Uses [defaultTargetPlatform] so widget tests, which
+/// report Android, keep the Material shell.
+bool get _isMacosApp =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+
 // ── Root app – holds ThemeMode state ──────────────────────────────────────
 
 class MDreadApp extends StatefulWidget {
   final bool initialDarkMode;
-  const MDreadApp({super.key, required this.initialDarkMode});
+  final int initialTextPercent;
+  const MDreadApp({
+    super.key,
+    required this.initialDarkMode,
+    this.initialTextPercent = 100,
+  });
 
   @override
   State<MDreadApp> createState() => _MDreadAppState();
@@ -45,6 +65,7 @@ class MDreadApp extends StatefulWidget {
 
 class _MDreadAppState extends State<MDreadApp> {
   late ThemeMode _themeMode;
+  late int _textPercent;
 
   // Intent channel for Android — receives files opened from other apps
   static const _intentChannel = MethodChannel('com.example.mdread/intent');
@@ -63,6 +84,7 @@ class _MDreadAppState extends State<MDreadApp> {
   void initState() {
     super.initState();
     _themeMode = widget.initialDarkMode ? ThemeMode.dark : ThemeMode.light;
+    _textPercent = widget.initialTextPercent;
     if (_isMobile) {
       _setupIntentChannel();
     }
@@ -87,10 +109,10 @@ class _MDreadAppState extends State<MDreadApp> {
       final dir = await getTemporaryDirectory();
       final tempFile = File('${dir.path}/mdread_pending.json');
       if (!tempFile.existsSync()) return;
-      
+
       final raw = jsonDecode(tempFile.readAsStringSync()) as Map;
       final info = Map<String, String>.from(raw);
-      
+
       // Delete the file so we don't process it again
       tempFile.deleteSync();
 
@@ -137,17 +159,52 @@ class _MDreadAppState extends State<MDreadApp> {
       homeState.openSharedContent(content, name);
     } else {
       // App is still starting — store it so the home screen picks it up
-      if (mounted) setState(() { _sharedContent = content; _sharedName = name; });
+      if (mounted) {
+        setState(() {
+          _sharedContent = content;
+          _sharedName = name;
+        });
+      }
     }
   }
 
   Future<void> _toggleTheme() async {
-    final newMode =
-        _themeMode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
+    final newMode = _themeMode == ThemeMode.light
+        ? ThemeMode.dark
+        : ThemeMode.light;
     setState(() => _themeMode = newMode);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('darkMode', newMode == ThemeMode.dark);
   }
+
+  Future<void> _setTextPercent(int percent) async {
+    if (!_textPercentInRange(percent) || percent == _textPercent) return;
+    setState(() => _textPercent = percent);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('textScalePercent', percent);
+  }
+
+  void _increaseTextSize() {
+    for (final step in textScaleSteps) {
+      if (step > _textPercent) {
+        _setTextPercent(step);
+        return;
+      }
+    }
+  }
+
+  void _decreaseTextSize() {
+    for (final step in textScaleSteps.reversed) {
+      if (step < _textPercent) {
+        _setTextPercent(step);
+        return;
+      }
+    }
+  }
+
+  void _resetTextSize() => _setTextPercent(100);
+
+  bool _textPercentInRange(int percent) => textScaleSteps.contains(percent);
 
   @override
   Widget build(BuildContext context) {
@@ -164,6 +221,49 @@ class _MDreadAppState extends State<MDreadApp> {
           brightness: Brightness.dark,
         ),
       ),
+      builder: (context, child) {
+        final scaled = DocumentTextScale(
+          percent: _textPercent,
+          increase: _increaseTextSize,
+          decrease: _decreaseTextSize,
+          reset: _resetTextSize,
+          select: _setTextPercent,
+          child: Shortcuts(
+            shortcuts: textScaleShortcuts,
+            child: Actions(
+              actions: <Type, Action<Intent>>{
+                IncreaseTextSizeIntent: CallbackAction<IncreaseTextSizeIntent>(
+                  onInvoke: (_) {
+                    _increaseTextSize();
+                    return null;
+                  },
+                ),
+                DecreaseTextSizeIntent: CallbackAction<DecreaseTextSizeIntent>(
+                  onInvoke: (_) {
+                    _decreaseTextSize();
+                    return null;
+                  },
+                ),
+                ResetTextSizeIntent: CallbackAction<ResetTextSizeIntent>(
+                  onInvoke: (_) {
+                    _resetTextSize();
+                    return null;
+                  },
+                ),
+              },
+              child: child ?? const SizedBox.shrink(),
+            ),
+          ),
+        );
+        if (!_isMacosApp) return scaled;
+        final macosTheme = _themeMode == ThemeMode.dark
+            ? MacosThemeData.dark()
+            : MacosThemeData.light();
+        return MacosTheme(
+          data: macosTheme,
+          child: Material(type: MaterialType.transparency, child: scaled),
+        );
+      },
       home: _isMobile
           ? MobileHomeScreen(
               key: _homeScreenKey,
@@ -182,12 +282,12 @@ class _MDreadAppState extends State<MDreadApp> {
   }
 }
 
-
 // ── Shell widget ──────────────────────────────────────────────────────────
 
 class _AppShell extends StatefulWidget {
   final ThemeMode themeMode;
   final VoidCallback onToggleTheme;
+
   /// Pre-read file from macOS: {"path": ..., "content": ...}
   final Map<String, String>? initialFileInfo;
 
@@ -209,8 +309,15 @@ class _AppShellState extends State<_AppShell> {
   String _content = _sampleMarkdown;
 
   @override
+  void dispose() {
+    _noticeTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   void initState() {
     super.initState();
+    _loadRecents();
     final info = widget.initialFileInfo;
     if (info != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -224,14 +331,18 @@ class _AppShellState extends State<_AppShell> {
   /// rather than relying on didUpdateWidget comparison chains.
   int _fileLoadCount = 0;
 
+  Timer? _noticeTimer;
+  String? _notice;
+
   /// Currently open sidebar folder path.
   String? _sidebarRootPath;
+
+  List<RecentFile> _recentFiles = [];
 
   /// Whether the sidebar panel is visible.
   bool _sidebarVisible = true;
 
   // ── File operations ────────────────────────────────────────────────────
-
 
   Future<void> _openFile() async {
     try {
@@ -269,6 +380,7 @@ class _AppShellState extends State<_AppShell> {
           _sidebarRootPath ??= p.dirname(picked.path!);
         }
       });
+      if (picked.path != null) _rememberRecent(picked.path!);
     } catch (e) {
       _showSnack('Failed to open file: $e');
     }
@@ -276,6 +388,11 @@ class _AppShellState extends State<_AppShell> {
 
   /// Load a file by absolute path (used by the sidebar on desktop).
   Future<void> _loadFilePath(String filePath) async {
+    if (!File(filePath).existsSync()) {
+      _rememberRecentRemoval(filePath);
+      _showSnack('File no longer exists');
+      return;
+    }
     try {
       final content = await File(filePath).readAsString();
       if (!mounted) return;
@@ -284,17 +401,19 @@ class _AppShellState extends State<_AppShell> {
         _currentFileName = p.basename(filePath);
         _content = content;
         _fileLoadCount++;
-        // Auto-set sidebar root to the file's parent directory.
+        // Keep an already open folder. Only adopt the parent when none is open.
         if (_isDesktop) {
           _sidebarRootPath ??= p.dirname(filePath);
         }
       });
+      _rememberRecent(filePath);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _currentFilePath = filePath;
         _currentFileName = p.basename(filePath);
-        _content = '# Error loading file\n\n```text\n$e\n```\n\nPath: `$filePath`';
+        _content =
+            '# Error loading file\n\n```text\n$e\n```\n\nPath: `$filePath`';
         _fileLoadCount++;
       });
       _showSnack('Failed to open file: $e');
@@ -314,6 +433,7 @@ class _AppShellState extends State<_AppShell> {
         _sidebarRootPath ??= p.dirname(filePath);
       }
     });
+    _rememberRecent(filePath);
   }
 
   /// Create a new blank Markdown file.
@@ -339,6 +459,7 @@ class _AppShellState extends State<_AppShell> {
         _fileLoadCount++;
         _sidebarRootPath ??= p.dirname(savePath);
       });
+      _rememberRecent(savePath);
       _showSnack('Created ${p.basename(savePath)}');
     } else {
       // Mobile: just clear the editor for a fresh document.
@@ -351,8 +472,6 @@ class _AppShellState extends State<_AppShell> {
       });
     }
   }
-
-
 
   Future<void> _saveFile() async {
     if (_isMobile) {
@@ -383,10 +502,9 @@ class _AppShellState extends State<_AppShell> {
       final fileName = _currentFileName ?? 'document.md';
       final tempFile = File('${dir.path}/$fileName');
       await tempFile.writeAsString(_content);
-      await Share.shareXFiles(
-        [XFile(tempFile.path, mimeType: 'text/markdown')],
-        subject: fileName,
-      );
+      await Share.shareXFiles([
+        XFile(tempFile.path, mimeType: 'text/markdown'),
+      ], subject: fileName);
     } catch (e) {
       _showSnack('Failed to export: $e');
     }
@@ -419,17 +537,78 @@ class _AppShellState extends State<_AppShell> {
     }
   }
 
+  Future<void> _loadRecents() async {
+    final files = await RecentFilesStore.load();
+    if (!mounted) return;
+    setState(() => _recentFiles = files);
+  }
+
+  Future<void> _rememberRecent(String path) async {
+    final files = await RecentFilesStore.touch(path);
+    if (!mounted) return;
+    setState(() => _recentFiles = files);
+  }
+
+  Future<void> _rememberRecentRemoval(String path) async {
+    final files = await RecentFilesStore.remove(path);
+    if (!mounted) return;
+    setState(() => _recentFiles = files);
+  }
+
+  Future<void> _openFolder() async {
+    final dirPath = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: 'Open Folder',
+    );
+    if (dirPath != null && mounted) {
+      setState(() => _sidebarRootPath = dirPath);
+    }
+  }
+
   void _showSnack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    if (_isMacosApp) {
+      _noticeTimer?.cancel();
+      setState(() => _notice = message);
+      _noticeTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _notice = null);
+      });
+      return;
+    }
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   // ── Build ──────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
+    if (_isMacosApp) {
+      return MacosDocumentShell(
+        themeMode: widget.themeMode,
+        onToggleTheme: widget.onToggleTheme,
+        fileName: _currentFileName,
+        filePath: _currentFilePath,
+        content: _content,
+        fileLoadCount: _fileLoadCount,
+        rootPath: _sidebarRootPath,
+        onContentChanged: (newContent) => _content = newContent,
+        onFileSelected: _loadFilePath,
+        onFolderOpened: (folderPath) {
+          setState(() => _sidebarRootPath = folderPath);
+        },
+        onFileDropped: _loadFilePath,
+        onNewFile: _newFile,
+        onOpenFile: _openFile,
+        onOpenFolder: _openFolder,
+        recentFiles: _recentFiles,
+        onSave: _saveFile,
+        onSaveAs: _saveFileAs,
+        onStatus: _showSnack,
+        notice: _notice,
+      );
+    }
+
     final isDark = widget.themeMode == ThemeMode.dark;
 
     return Scaffold(
@@ -477,8 +656,7 @@ class _AppShellState extends State<_AppShell> {
             icon: Icon(
               isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
             ),
-            tooltip:
-                isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+            tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
             onPressed: widget.onToggleTheme,
           ),
         ],
