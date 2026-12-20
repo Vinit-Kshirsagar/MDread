@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mdread/core/document_text_scale.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -44,14 +45,21 @@ class FootnoteBlockSyntax extends md.BlockSyntax {
 /// Renders [footnote-ref] inline elements as superscript links.
 class FootnoteRefBuilder extends MarkdownElementBuilder {
   @override
-  Widget? visitElementAfter(md.Element element, TextStyle? preferredStyle) {
+  Widget? visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
     final label = element.textContent;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scale = DocumentTextScale.scaleOf(context);
     return RichText(
       text: TextSpan(
         text: '[$label]',
-        style: const TextStyle(
-          fontSize: 10,
-          color: Color(0xFF0366D6),
+        style: TextStyle(
+          fontSize: 10 * scale,
+          color: isDark ? const Color(0xFF58A6FF) : const Color(0xFF0366D6),
           height: 1.0,
         ),
       ),
@@ -65,9 +73,17 @@ class FootnoteRefBuilder extends MarkdownElementBuilder {
 /// Renders [footnote-def] block elements as a numbered footnote entry.
 class FootnoteDefBuilder extends MarkdownElementBuilder {
   @override
-  Widget? visitElementAfter(md.Element element, TextStyle? preferredStyle) {
+  Widget? visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
     final label = element.attributes['label'] ?? '';
     final text = element.textContent;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scale = DocumentTextScale.scaleOf(context);
+    final color = isDark ? const Color(0xFFC9D1D9) : const Color(0xFF57606A);
     return Padding(
       padding: const EdgeInsets.only(top: 4.0),
       child: Row(
@@ -75,16 +91,16 @@ class FootnoteDefBuilder extends MarkdownElementBuilder {
         children: [
           Text(
             '[$label] ',
-            style: const TextStyle(
-              fontSize: 13,
-              color: Color(0xFF6A737D),
+            style: TextStyle(
+              fontSize: 13 * scale,
+              color: color,
               fontWeight: FontWeight.w600,
             ),
           ),
           Expanded(
             child: Text(
               text,
-              style: const TextStyle(fontSize: 13, color: Color(0xFF6A737D)),
+              style: TextStyle(fontSize: 13 * scale, color: color),
             ),
           ),
         ],
