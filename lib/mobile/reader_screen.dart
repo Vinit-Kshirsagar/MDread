@@ -7,6 +7,9 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'package:mdread/core/document_text_scale.dart';
+
+import '../editor/document_search.dart';
 import '../editor/editor_split_view.dart';
 import 'folder_browser.dart';
 
@@ -56,6 +59,7 @@ class _MobileReaderScreenState extends State<MobileReaderScreen> {
   int _fileLoadCount = 0;
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final _search = DocumentSearchController();
 
   @override
   void initState() {
@@ -64,8 +68,15 @@ class _MobileReaderScreenState extends State<MobileReaderScreen> {
     _currentFilePath = widget.filePath;
     _currentFileName = widget.fileName;
     // Infer sidebar folder from file path or explicit folder param
-    _sidebarFolderPath = widget.initialFolderPath ??
+    _sidebarFolderPath =
+        widget.initialFolderPath ??
         (widget.filePath != null ? p.dirname(widget.filePath!) : null);
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
 
   // ── File operations ────────────────────────────────────────────────────
@@ -83,7 +94,9 @@ class _MobileReaderScreenState extends State<MobileReaderScreen> {
 
       String content;
       if (picked.bytes != null && picked.bytes!.isNotEmpty) {
-        content = const Utf8Decoder(allowMalformed: true).convert(picked.bytes!);
+        content = const Utf8Decoder(
+          allowMalformed: true,
+        ).convert(picked.bytes!);
       } else if (picked.path != null) {
         content = await File(picked.path!).readAsString();
       } else {
@@ -128,10 +141,9 @@ class _MobileReaderScreenState extends State<MobileReaderScreen> {
       final name = _currentFileName ?? 'document.md';
       final tmp = File('${dir.path}/$name');
       await tmp.writeAsString(_content);
-      await Share.shareXFiles(
-        [XFile(tmp.path, mimeType: 'text/markdown')],
-        subject: name,
-      );
+      await Share.shareXFiles([
+        XFile(tmp.path, mimeType: 'text/markdown'),
+      ], subject: name);
     } catch (e) {
       _showSnack('Failed to export: $e');
     }
@@ -139,8 +151,7 @@ class _MobileReaderScreenState extends State<MobileReaderScreen> {
 
   void _showSnack(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(msg)));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
   // ── Build ──────────────────────────────────────────────────────────────
@@ -166,6 +177,23 @@ class _MobileReaderScreenState extends State<MobileReaderScreen> {
         ),
         actions: [
           // Open file picker
+          PopupMenuButton<int>(
+            tooltip: 'Text Size',
+            icon: const Icon(Icons.format_size),
+            initialValue: DocumentTextScale.maybeOf(context)?.percent,
+            onSelected: (percent) {
+              DocumentTextScale.maybeOf(context)?.select(percent);
+            },
+            itemBuilder: (context) => [
+              for (final step in textScaleSteps)
+                PopupMenuItem(value: step, child: Text('$step%')),
+            ],
+          ),
+          IconButton(
+            icon: const Icon(Icons.search),
+            tooltip: 'Find',
+            onPressed: _search.open,
+          ),
           IconButton(
             icon: const Icon(Icons.folder_open_outlined),
             tooltip: 'Open File',
@@ -179,9 +207,9 @@ class _MobileReaderScreenState extends State<MobileReaderScreen> {
           ),
           // Theme toggle
           IconButton(
-            icon: Icon(isDark
-                ? Icons.light_mode_outlined
-                : Icons.dark_mode_outlined),
+            icon: Icon(
+              isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+            ),
             tooltip: isDark ? 'Light Mode' : 'Dark Mode',
             onPressed: widget.onToggleTheme,
           ),
@@ -226,6 +254,7 @@ class _MobileReaderScreenState extends State<MobileReaderScreen> {
               key: ValueKey(_fileLoadCount),
               initialContent: _content,
               onChanged: (newContent) => _content = newContent,
+              searchController: _search,
             ),
     );
   }
@@ -239,9 +268,11 @@ class _MobileReaderScreenState extends State<MobileReaderScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.folder_open_outlined,
-                size: 72,
-                color: colorScheme.onSurfaceVariant.withAlpha(100)),
+            Icon(
+              Icons.folder_open_outlined,
+              size: 72,
+              color: colorScheme.onSurfaceVariant.withAlpha(100),
+            ),
             const SizedBox(height: 20),
             Text(
               _sidebarFolderPath != null
@@ -261,8 +292,7 @@ class _MobileReaderScreenState extends State<MobileReaderScreen> {
             ),
             const SizedBox(height: 28),
             FilledButton.icon(
-              onPressed: () =>
-                  _scaffoldKey.currentState?.openDrawer(),
+              onPressed: () => _scaffoldKey.currentState?.openDrawer(),
               icon: const Icon(Icons.menu_rounded),
               label: const Text('Browse Files'),
             ),
